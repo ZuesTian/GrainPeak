@@ -45,6 +45,39 @@ def main():
         assert "'=input.csv" in csv and "参数已变" in csv and "total" not in csv
         page.select_option("#axisMode", "linear")
         expect(page.locator("#rSquared")).not_to_have_text("—")
+        page.on("dialog", lambda event: event.accept())
+        page.click("#sampleButton")
+        expect(page.locator("#criterion")).to_have_value("bic")
+        expect(page.locator("#sourceAxis")).to_have_value("log10")
+        expect(page.locator("#axisMode")).to_have_value("log10")
+        expect(page.locator("#chartLegend span")).to_have_count(2)
+        page.select_option("#bootstrap", "100")
+        page.click("#fitVisibleButton", timeout=60000)
+        expect(page.locator("#message")).to_contain_text("2/2", timeout=60000)
+        expect(page.locator("#ranking tbody tr")).to_have_count(15)
+        expect(page.locator("#ranking tr.picked")).to_have_count(1)
+        expect(page.locator("#comparison")).to_contain_text("Bootstrap")
+        expect(page.locator("#matchedPeaks")).to_be_visible()
+        expect(page.locator("#diagnostics")).to_contain_text("D50")
+        page.click("#ranking summary")
+        for size in (1440, 960, 390, 320):
+            page.set_viewport_size({"width": size, "height": 860})
+            if size == 390:
+                page.click("[data-theme-toggle]")
+            page.wait_for_timeout(120)
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), size
+        page.locator(".file-name").nth(1).click()
+        expect(page.locator("#sourceAxis")).to_have_value("linear")
+        expect(page.locator("#matchedPeaks")).to_be_visible()
+        with page.expect_download() as download:
+            page.click("#exportButton")
+        csv = download.value.path().read_text(encoding="utf-8-sig")
+        for key in ("CONDITIONAL_CI95", "CANDIDATES", "RESIDUALS", "MATCHED_PEAKS", "D50"):
+            assert key in csv
+        page.select_option("#sourceAxis", "ln")
+        expect(page.locator("#diagnostics")).to_be_hidden()
+        expect(page.locator("#comparison")).to_be_hidden()
+        assert page.evaluate("matchPeaks([{diameter: 1}, {diameter: 1.11}], [{diameter:1.1}]).map(([p,q])=>[p?.diameter,q?.diameter])") == [[1.11,1.1],[1,None]]
         assert not errors, errors
         browser.close()
 

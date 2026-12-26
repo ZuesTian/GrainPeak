@@ -6,6 +6,9 @@ import sys
 from collections import OrderedDict
 from pathlib import Path
 from threading import Lock
+from time import monotonic
+from functools import wraps
+from typing import NamedTuple
 
 import numpy as np
 from flask import Flask, jsonify, request
@@ -17,9 +20,10 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from fit_engine import FitEngine  # noqa: E402
+from fit_diagnostics import diagnose, diameter, percentiles, select_model  # noqa: E402
 
 
-APP_VERSION = "1.2.1"
+APP_VERSION = "1.3.0"
 MAX_UPLOAD_BYTES = 2 * 1024 * 1024
 MAX_REQUEST_BYTES = 14 * 1024 * 1024
 MAX_POINTS = 20_000
@@ -34,6 +38,19 @@ app.config["MAX_CONTENT_LENGTH"] = MAX_REQUEST_BYTES
 _FIT_CACHE: OrderedDict[str, dict] = OrderedDict()
 _FIT_CACHE_LOCK = Lock()
 _FIT_CACHE_SIZE = 18
+_FIT_SLOT = Lock()
+
+
+def bounded_fit(view):
+    @wraps(view)
+    def wrapped():
+        if not _FIT_SLOT.acquire(blocking=False):
+            return jsonify(error="当前拟合资源正在使用，请稍后重试。"), 503, {"Retry-After": "5"}
+        try:
+            return view()
+        finally:
+            _FIT_SLOT.release()
+    return wrapped
 
 
 class ApiError(ValueError):
@@ -97,7 +114,19 @@ def compact_curve(x: np.ndarray, y: np.ndarray, maximum: int = 1600) -> dict[str
     return {"x": x.astype(float).tolist(), "y": y.astype(float).tolist()}
 
 
-def parse_options(payload: dict) -> tuple[str, str, int, bool]:
+class Options(NamedTuple):
+    model: str
+    axis: str
+    count: int
+    fixed: bool
+    criterion: str
+    max_peaks: int
+    min_share: float
+    bootstrap: int
+    basis: str
+
+
+def parse_options(payload: dict) -> Options:
     model = str(payload.get("model", "pseudo_voigt"))
     axis_mode = str(payload.get("axis_mode", "linear"))
     count = payload.get("peak_count", 4)
@@ -116,7 +145,23 @@ def parse_options(payload: dict) -> tuple[str, str, int, bool]:
         raise ApiError("未知横坐标模式。")
     if not 1 <= peak_count <= 12:
         raise ApiError("峰数量必须在 1–12 之间。")
-    return model, axis_mode, 4 if use_fixed_four else peak_count, use_fixed_four
+    criterion = payload.get("criterion", "manual")
+    maximum = payload.get("max_peaks", 5)
+    threshold = payload.get("min_share", .5)
+    bootstrap = payload.get("bootstrap", 0)
+    basis = payload.get("basis", "none")
+    if criterion not in ("manual", "aicc", "bic") or (criterion != "manual" and use_fixed_four):
+        raise ApiError("请在手动拟合和自动选模之间选择一种模式。")
+    if type(maximum) is not int or not 1 <= maximum <= 5:
+        raise ApiError("自动选模上限为 1–5 峰。")
+    if type(threshold) not in (int, float) or not .05 <= threshold <= 10:
+        raise ApiError("弱峰面积阈值须为 0.05%–10%。")
+    if type(bootstrap) is not int or bootstrap not in (0, 100, 200) or (bootstrap and criterion == "manual"):
+        raise ApiError("自动选模支持关闭或 100、200 次重采样。")
+    if basis not in ("none", "mass", "density", "log_density"):
+        raise ApiError("请确认纵列的分布口径。")
+    return Options(model, axis_mode, 4 if use_fixed_four else peak_count, use_fixed_four,
+                   criterion, maximum, threshold, bootstrap, basis)
 
 
 def parse_item(payload: dict) -> tuple[str, str, np.ndarray, np.ndarray]:
@@ -131,14 +176,16 @@ def parse_item(payload: dict) -> tuple[str, str, np.ndarray, np.ndarray]:
 
 def fit_item(
     payload: dict,
-    options: tuple[str, str, int, bool],
+    options: Options,
     parsed: tuple[str, str, np.ndarray, np.ndarray] | None = None,
+    deadline: float | None = None,
 ) -> dict:
-    model, axis_mode, peak_count, use_fixed_four = options
+    model, axis_mode, peak_count, use_fixed_four = options[:4]
     filename, text, raw_x, raw_y = parsed or parse_item(payload)
-    cache_key = hashlib.sha256(
-        (f"{model}|{axis_mode}|{peak_count}|{int(use_fixed_four)}|" + text).encode("utf-8")
-    ).hexdigest()
+    source_axis = payload.get("source_axis", "linear")
+    if not isinstance(source_axis, str) or source_axis not in ALLOWED_AXES:
+        raise ApiError("首列编码无效。")
+    cache_key = hashlib.sha256(f"{options}|{source_axis}|{text}".encode("utf-8")).hexdigest()
     with _FIT_CACHE_LOCK:
         cached = _FIT_CACHE.get(cache_key)
         if cached is not None:
@@ -150,12 +197,31 @@ def fit_item(
                 "cache_hit": True,
             }
 
-    x, y = transform_x(raw_x, raw_y, axis_mode)
-    result = FitEngine.fit(x, y, model, peak_count, use_fixed_four, axis_mode)
+    raw_d = diameter(raw_x, source_axis)
+    if (not np.isfinite(raw_d).all() or np.max(abs(raw_d)) > 1e100 or np.max(abs(raw_y)) > 1e100
+            or (source_axis != "linear" and (np.min(raw_d) <= 0 or np.min(np.diff(raw_d)) <= 0))):
+        raise ApiError("首列还原或分布量级异常，请检查编码和单位。", 422)
+    if axis_mode != "linear" and np.min(raw_d) <= 0:
+        raise ApiError("对数拟合要求所有粒径均大于零。若首列已取对数，请先选择首列编码。", 422)
+    x, y = transform_x(raw_d, raw_y, axis_mode)
+    if np.ptp(y) == 0 or np.ptp(x) <= 1e-9:
+        raise ApiError("数据无变化或横坐标跨度不足，请检查输入。", 422)
+    automatic = options.criterion != "manual"
+    deadline = min(deadline or math.inf, monotonic() + 35.)
+    if automatic:
+        model, result, selection = select_model(x, y, options.criterion, options.max_peaks,
+                                                options.min_share, options.bootstrap, deadline)
+    else:
+        result = FitEngine.fit(x, y, model, peak_count, use_fixed_four, axis_mode, deadline=deadline)
+        selection = None
+    residual, diagnostic = diagnose(x, y, result, model, automatic)
     peaks = [
         {
             "index": int(float(row["index"])),
             "center": finite_or_none(row["center"]),
+            "diameter": finite_or_none(diameter(row["center"], axis_mode)),
+            "fwhm": row["fwhm"],
+            "ci": row.get("ci"),
             "height": finite_or_none(row["height"]),
             "width": finite_or_none(row["width"]),
             "area": finite_or_none(row["area"]),
@@ -166,6 +232,12 @@ def fit_item(
         for row in result.peak_table
     ]
     core = {
+        "source_axis": source_axis,
+        "model_key": model,
+        "selection": selection,
+        "diagnostic": diagnostic,
+        "residual": compact_curve(x, residual, MAX_POINTS),
+        "distribution": percentiles(raw_d, raw_y, options.basis),
         "axis_mode": axis_mode,
         "model": result.model_name,
         "point_count": int(len(x)),
@@ -177,11 +249,8 @@ def fit_item(
         "components": [compact_curve(result.x_fit, component) for component in result.components],
         "peaks": peaks,
     }
-    with _FIT_CACHE_LOCK:
-        _FIT_CACHE[cache_key] = core
-        _FIT_CACHE.move_to_end(cache_key)
-        while len(_FIT_CACHE) > _FIT_CACHE_SIZE:
-            _FIT_CACHE.popitem(last=False)
+    if not (selection and selection.get("bootstrap", {}).get("completed", 0) < options.bootstrap):
+        store_fit(cache_key, core)
     return {
         **core,
         "filename": filename,
@@ -190,7 +259,17 @@ def fit_item(
     }
 
 
+def store_fit(cache_key, core):
+    with _FIT_CACHE_LOCK:
+        _FIT_CACHE[cache_key] = core
+        _FIT_CACHE.move_to_end(cache_key)
+        while len(_FIT_CACHE) > _FIT_CACHE_SIZE:
+            _FIT_CACHE.popitem(last=False)
+
+
 def error_response(exc: Exception):
+    if isinstance(exc, TimeoutError):
+        return jsonify(error=str(exc)), 503
     if isinstance(exc, ApiError):
         return jsonify(error=str(exc)), exc.status
     if isinstance(exc, ValueError) and type(exc) is ValueError and str(exc).startswith(("数据", "有效", "所选", "无法", "至少", "文件")):
@@ -217,13 +296,15 @@ def samples():
     sample_paths = sorted((ROOT / "data" / "examples").glob("*.txt"))
     return jsonify(
         files=[
-            {"filename": path.name, "text": path.read_text(encoding="utf-8-sig")}
+            {"filename": path.name, "text": path.read_text(encoding="utf-8-sig"),
+             "source_axis": "log10" if path.name == "粒度分析1.txt" else "linear"}
             for path in sample_paths[:MAX_FILES]
         ]
     )
 
 
 @app.post("/api/fit")
+@bounded_fit
 def fit():
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
@@ -235,6 +316,7 @@ def fit():
 
 
 @app.post("/api/batch-fit")
+@bounded_fit
 def batch_fit():
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
@@ -269,9 +351,10 @@ def batch_fit():
             )
 
     results = []
+    deadline = monotonic() + 85.
     for item, parsed in prepared:
         try:
-            results.append(fit_item(item, options, parsed))
+            results.append(fit_item(item, options, parsed, deadline))
         except Exception as exc:
             errors.append(
                 {

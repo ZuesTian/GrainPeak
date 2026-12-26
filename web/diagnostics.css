@@ -1,0 +1,21 @@
+#autoSettings > label { display:grid;gap:6px; color:var(--ink-soft); }
+#autoSettings p, #diagnostics p, #comparison p {margin:8px 0 12px;color:var(--muted);font-size:13px;line-height:1.65}
+#diagnostics .alert { color:var(--warning);border-left:3px solid currentColor;padding:5px 10px;background:color-mix(in srgb,var(--warning) 6%,transparent); }
+#diagnostics details { border:1px solid var(--line);padding:10px 12px;border-radius:9px;background:var(--surface); }
+#diagnostics summary {color:var(--accent);font-weight:600}
+#diagnostics .summary-strip {margin:12px 0 0}
+#diagnostics tr.picked td {color:var(--accent);background:var(--accent-soft);font-weight:650}
+.fit-note,.residual>div { display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px; }
+.fit-note { margin:18px 0 9px;font-size:14px; }
+.fit-note b {font-weight:650}
+.fit-note span,.residual>div {font-size:13px; color:var(--muted);overflow-wrap:anywhere}
+.residual {background:var(--surface);padding:10px 12px;border:1px solid var(--line);border-radius:9px;}
+.residual svg {display:block;width:100%;height:110px;}
+#comparison td {white-space:nowrap}
+#comparison td:nth-child(2) {max-width:300px;white-space:normal;overflow-wrap:anywhere}
+#matchedPeaks td:first-child,#matchedPeaks td:nth-child(3) {color:var(--accent)}
+@media(max-width:650px) {
+  .fit-note span {width:100%}
+  .residual>div {font-size:11px}
+  #autoSettings .field-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+}

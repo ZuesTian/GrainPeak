@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from time import monotonic
 
 import numpy as np
 
@@ -54,7 +55,7 @@ class FitEngine:
         return np.sort(centers[:peak_count])
 
     @staticmethod
-    def fit(x: np.ndarray, y: np.ndarray, model_key: str, peak_count: int, use_fixed_four: bool, axis_mode: str = "log10") -> FitResult:
+    def fit(x: np.ndarray, y: np.ndarray, model_key: str, peak_count: int, use_fixed_four: bool, axis_mode: str = "log10", *, deadline: float | None = None) -> FitResult:
         centers = FitEngine.initial_centers(x, y, peak_count, use_fixed_four, axis_mode)
         span = max(float(np.ptp(x)), 1e-6)
         default_width = span / max(len(centers) * 5.0, 8.0)
@@ -81,8 +82,13 @@ class FitEngine:
             p0, lower, upper = FitEngine.initial_bounds(x, y_work, centers, default_width, max_y, span, (0.5, 0.0, 1.0))
             component_builder = FitEngine.pseudo_voigt_components
 
+        def bounded_curve(t, *parameters):
+            if deadline is not None and monotonic() > deadline:
+                raise TimeoutError("拟合超过计算时限，请减少峰数或点数。")
+            return func(t, *parameters)
+
         params, _ = curve_fit(
-            func,
+            bounded_curve,
             x,
             y_work,
             p0=np.array(p0, dtype=float),
