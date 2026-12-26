@@ -88,6 +88,22 @@ class GrainPeakWebTests(unittest.TestCase):
         response = self.client.post("/api/fit", json={"text": "x,y\n1,2"})
         self.assertEqual(response.status_code, 422)
 
+    def test_import_does_not_shift_missing_columns_or_reorder_duplicates(self):
+        x, y = parse_two_column_text("\ufeff2,3\n" + "2,8\n" * 50 + "1,0\n3,1\n4,2")
+        self.assertEqual(y.tolist(), [0, 3, 1, 2])
+        response = self.client.post("/api/batch-fit", json={
+            "model": "gaussian", "peak_count": 1,
+            "files": [{"text": SAMPLE_TEXT}, {"text": SAMPLE_TEXT + "2,,42", "client_id": "bad"}],
+        }).get_json()
+        self.assertEqual(response["succeeded"], 1)
+        self.assertEqual(response["errors"][0]["client_id"], "bad")
+        self.assertIn("第 7 行", response["errors"][0]["error"])
+
+    def test_option_types_do_not_silently_change_model(self):
+        for option in ({"peak_count": 1.5}, {"peak_count": True}, {"use_fixed_four": "false"}):
+            response = self.client.post("/api/fit", json={"text": SAMPLE_TEXT, **option})
+            self.assertEqual(response.status_code, 400)
+
 
 if __name__ == "__main__":
     unittest.main()

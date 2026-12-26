@@ -19,7 +19,7 @@ if str(SRC) not in sys.path:
 from fit_engine import FitEngine  # noqa: E402
 
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.2.1"
 MAX_UPLOAD_BYTES = 2 * 1024 * 1024
 MAX_REQUEST_BYTES = 14 * 1024 * 1024
 MAX_POINTS = 20_000
@@ -44,28 +44,34 @@ class ApiError(ValueError):
 
 def parse_two_column_text(text: str) -> tuple[np.ndarray, np.ndarray]:
     rows: list[tuple[float, float]] = []
-    for line in text.splitlines():
+    for line_number, line in enumerate(text.removeprefix("\ufeff").splitlines(), 1):
         clean = line.strip()
         if not clean or clean.startswith("#"):
             continue
-        parts = clean.replace(",", " ").replace(";", " ").replace("\t", " ").split()
-        if len(parts) < 2:
+        fields = clean.replace(";", ",").replace("\t", ",")
+        parts = fields.split(",", 2) if "," in fields else fields.split(maxsplit=2)
+        try:
+            x_value = float(parts[0])
+        except ValueError:
+            if not parts[0].strip():
+                raise ApiError(f"第 {line_number} 行缺少横坐标。", 422)
             continue
         try:
-            x_value, y_value = float(parts[0]), float(parts[1])
-        except ValueError:
-            continue
-        if math.isfinite(x_value) and math.isfinite(y_value):
-            rows.append((x_value, y_value))
+            y_value = float(parts[1])
+        except (IndexError, ValueError) as exc:
+            raise ApiError(f"第 {line_number} 行的第二列无效，请检查空列或分隔符。", 422) from exc
+        if not (math.isfinite(x_value) and math.isfinite(y_value)):
+            raise ApiError(f"第 {line_number} 行含非有限数值。", 422)
+        if len(rows) >= MAX_POINTS:
+            raise ApiError(f"数据点不能超过 {MAX_POINTS:,} 个。", 422)
+        rows.append((x_value, y_value))
     if len(rows) < 4:
         raise ValueError("文件中有效的两列数值数据少于 4 行。")
-    if len(rows) > MAX_POINTS:
-        raise ValueError(f"数据点不能超过 {MAX_POINTS:,} 个。")
     data = np.asarray(rows, dtype=float)
-    data = data[np.argsort(data[:, 0])]
+    # np.unique sorts x and retains the first original observation, as in the preview.
     unique_x, unique_indices = np.unique(data[:, 0], return_index=True)
     if unique_x.size < 4:
-        raise ValueError("第一列至少需要 4 个不同的数值。")
+        raise ApiError("第一列至少需要 4 个不同的数值。", 422)
     return unique_x, data[unique_indices, 1]
 
 
@@ -74,7 +80,7 @@ def transform_x(x: np.ndarray, y: np.ndarray, axis_mode: str) -> tuple[np.ndarra
         return x, y
     mask = x > 0
     if np.count_nonzero(mask) < 4:
-        raise ValueError("Log10/Ln 模式至少需要 4 个大于 0 的横坐标。")
+        raise ApiError("Log10/Ln 模式至少需要 4 个大于 0 的横坐标。", 422)
     x, y = x[mask], y[mask]
     return (np.log10(x), y) if axis_mode == "log10" else (np.log(x), y)
 
@@ -94,11 +100,16 @@ def compact_curve(x: np.ndarray, y: np.ndarray, maximum: int = 1600) -> dict[str
 def parse_options(payload: dict) -> tuple[str, str, int, bool]:
     model = str(payload.get("model", "pseudo_voigt"))
     axis_mode = str(payload.get("axis_mode", "linear"))
+    count = payload.get("peak_count", 4)
+    if isinstance(count, bool) or (isinstance(count, float) and not count.is_integer()):
+        raise ApiError("峰数量必须是整数。")
     try:
-        peak_count = int(payload.get("peak_count", 4))
-    except (TypeError, ValueError) as exc:
+        peak_count = int(count)
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ApiError("峰数量必须是整数。") from exc
-    use_fixed_four = bool(payload.get("use_fixed_four", False))
+    use_fixed_four = payload.get("use_fixed_four", False)
+    if not isinstance(use_fixed_four, bool):
+        raise ApiError("固定四峰选项必须为布尔值。")
     if model not in ALLOWED_MODELS:
         raise ApiError("未知拟合模型。")
     if axis_mode not in ALLOWED_AXES:

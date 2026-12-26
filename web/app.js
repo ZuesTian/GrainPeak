@@ -2,7 +2,7 @@
 
 const MAX_FILES = 6;
 const MAX_BYTES = 2 * 1024 * 1024;
-const palette = ["#0b7a70", "#7367c4", "#d47a32", "#b54f79", "#3376b8", "#70933d"];
+const palette = ["#146bea", "#9057dc", "#d47a32", "#b54f79", "#00889a", "#70933d"];
 const state = { docs: [], activeId: null, busy: false, drawFrame: 0 };
 const $ = (selector) => document.querySelector(selector);
 const fileInput = $("#fileInput");
@@ -27,31 +27,24 @@ function setMessage(text = "", kind = "error") {
   element.hidden = !text;
 }
 
-function nice(value, digits = 5) {
-  const number = Number(value);
-  if (!Number.isFinite(number)) return "—";
-  const magnitude = Math.abs(number);
-  return magnitude !== 0 && (magnitude >= 10000 || magnitude < 0.001)
-    ? number.toExponential(3)
-    : number.toFixed(digits).replace(/\.?0+$/, "");
-}
 
 function escapeHtml(text) {
   const element = document.createElement("span");
   element.textContent = String(text ?? "");
-  return element.innerHTML;
+  return element.innerHTML.replaceAll('"', "&quot;");
 }
 
 function parseText(text) {
   const rows = [];
-  for (const line of text.split(/\r?\n/)) {
+  for (const [index, line] of text.split(/\r\n?|\n/).entries()) {
     const clean = line.trim();
     if (!clean || clean.startsWith("#")) continue;
-    const parts = clean.replaceAll(",", " ").replaceAll(";", " ").split(/\s+/);
-    if (parts.length < 2) continue;
+    const parts = /[,;\t]/.test(clean) ? clean.split(/[,;\t]/, 2).map(v => v.trim()) : clean.split(/\s+/, 2);
     const x = Number(parts[0]);
     const y = Number(parts[1]);
-    if (Number.isFinite(x) && Number.isFinite(y)) rows.push([x, y]);
+    if (parts[0] && parts[1] && Number.isFinite(x) && Number.isFinite(y)) rows.push([x, y]);
+    else if (Number.isFinite(x) || /^(?:[+-]?Infinity|NaN)$/i.test(parts[0])) throw new Error(`第 ${index + 1} 行的粒径或强度无效，请检查空列或非数值。`);
+    if (rows.length > 20000) throw new Error("单个文件不能超过 20,000 个数据点。");
   }
   rows.sort((a, b) => a[0] - b[0]);
   const unique = [];
@@ -61,7 +54,6 @@ function parseText(text) {
     lastX = row[0];
   }
   if (unique.length < 4) throw new Error("有效的两列数值数据少于 4 行。");
-  if (unique.length > 20000) throw new Error("单个文件不能超过 20,000 个数据点。");
   return { x: unique.map((row) => row[0]), y: unique.map((row) => row[1]) };
 }
 
@@ -100,6 +92,10 @@ function statusFor(doc) {
   if (doc.error) return "错误";
   if (!doc.result) return "待拟合";
   return doc.fitSignature === optionsSignature() ? "已拟合" : "参数已变";
+}
+
+function currentFit(doc) {
+  return !doc.error && doc.fitSignature === optionsSignature() ? doc.result : null;
 }
 
 function addDocument(filename, text, parsedRaw = null) {
@@ -185,6 +181,7 @@ function addPastedDocument() {
 }
 
 async function readFiles(fileList) {
+  if (state.busy) return;
   setMessage();
   const files = [...fileList];
   if (!files.length) return;
@@ -203,16 +200,32 @@ async function readFiles(fileList) {
 }
 
 fileInput.addEventListener("change", () => readFiles(fileInput.files));
-["dragenter", "dragover"].forEach((name) => dropzone.addEventListener(name, (event) => { event.preventDefault(); dropzone.classList.add("dragging"); }));
-["dragleave", "drop"].forEach((name) => dropzone.addEventListener(name, (event) => { event.preventDefault(); dropzone.classList.remove("dragging"); }));
-dropzone.addEventListener("drop", (event) => readFiles(event.dataTransfer.files));
+$("#openData").addEventListener("click", () => $("#fileInput").click());
+$("#openPaste").addEventListener("click", () => {
+  $("#pastePanel").open = true;
+  $("#pasteText").focus();
+});
+for (const zone of [dropzone, $("#emptyState")]) {
+  zone.addEventListener("dragover", (event) => {
+    event.preventDefault();
+    zone.classList.add("dragging");
+  });
+  zone.addEventListener("dragleave", () => zone.classList.remove("dragging"));
+  zone.addEventListener("drop", (event) => {
+    event.preventDefault();
+    zone.classList.remove("dragging");
+    readFiles(event.dataTransfer.files);
+  });
+}
 $("#pasteText").addEventListener("input", schedulePastePreview);
 $("#readClipboardButton").addEventListener("click", readPastedText);
 $("#addPastedButton").addEventListener("click", addPastedDocument);
 
 $("#sampleButton").addEventListener("click", async () => {
   if (state.busy) return;
+  if (state.docs.length && !window.confirm("载入示例会替换当前文件和分析结果，继续吗？")) return;
   setMessage();
+  setBusy(true, "正在载入示例…");
   try {
     const response = await fetch("api/samples", { cache: "no-store" });
     const body = await response.json();
@@ -220,19 +233,26 @@ $("#sampleButton").addEventListener("click", async () => {
     state.docs = [];
     for (const sample of body.files.slice(0, MAX_FILES)) addDocument(sample.filename, sample.text);
     state.activeId = state.docs[0]?.id || null;
+    // The supplied examples span different x domains. Start with one readable curve.
+    for (const doc of state.docs) doc.visible = doc.id === state.activeId;
+    setMessage("两份示例的横坐标范围不同，默认显示第一份。可切换文件或选择全部叠加。", "success");
     renderAll();
   } catch (error) { setMessage(error.message); }
+  finally { setBusy(false); updatePastePreview(); }
 });
 
 $("#fileList").addEventListener("click", (event) => {
   const row = event.target.closest("[data-id]");
-  if (!row) return;
+  if (!row || event.target.closest(".visibility")) return;
   const id = row.dataset.id;
   if (event.target.closest("[data-remove]")) {
+    setMessage();
     state.docs = state.docs.filter((doc) => doc.id !== id);
     if (state.activeId === id) state.activeId = state.docs[0]?.id || null;
-  } else if (!event.target.matches("input[type=checkbox]")) {
+  } else {
+    const solo = visibleDocs().length === 1 && activeDoc()?.visible;
     state.activeId = id;
+    if (solo) for (const doc of state.docs) doc.visible = doc.id === id;
   }
   renderAll();
 });
@@ -241,6 +261,15 @@ $("#fileList").addEventListener("change", (event) => {
   if (!event.target.matches("input[type=checkbox]")) return;
   const doc = state.docs.find((item) => item.id === event.target.closest("[data-id]")?.dataset.id);
   if (doc) doc.visible = event.target.checked;
+  renderAll();
+});
+
+$("#showAll").addEventListener("click", () => {
+  for (const doc of state.docs) doc.visible = true;
+  renderAll();
+});
+$("#showCurrent").addEventListener("click", () => {
+  for (const doc of state.docs) doc.visible = doc.id === state.activeId;
   renderAll();
 });
 
@@ -254,7 +283,7 @@ $("#axisMode").addEventListener("change", () => {
   for (const doc of state.docs) { doc.error = ""; }
   renderAll();
 });
-["#model", "#peakCount"].forEach((selector) => $(selector).addEventListener("change", renderAll));
+["#model", "#peakCount"].forEach((selector) => $(selector).addEventListener("input", renderAll));
 $("#showLabels").addEventListener("change", scheduleDraw);
 
 function requestOptions() {
@@ -262,7 +291,9 @@ function requestOptions() {
 }
 
 async function fitOne(doc) {
+  const signature = optionsSignature();
   const response = await fetch("api/fit", {
+    signal: AbortSignal.timeout(150000),
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ...requestOptions(), client_id: doc.id, filename: doc.name, text: doc.text }),
@@ -270,12 +301,15 @@ async function fitOne(doc) {
   const body = await response.json();
   if (!response.ok) throw new Error(body.error || "拟合失败。");
   doc.result = body;
-  doc.fitSignature = optionsSignature();
+  doc.fitSignature = signature;
   doc.error = "";
 }
 
 function setBusy(busy, text = "") {
   state.busy = busy;
+  $(".control-fields").disabled = busy;
+  for (const id of ["#axisMode", "#model", "#fixedFour", "#sampleButton"]) $(id).disabled = busy;
+  $("#peakCount").disabled = busy || $("#fixedFour").checked;
   $("#progressLine").hidden = !busy;
   $("#progressText").textContent = text || "计算中";
   updateButtons();
@@ -297,7 +331,9 @@ $("#fitVisibleButton").addEventListener("click", async () => {
   if (!docs.length || state.busy) return;
   setMessage(); setBusy(true, `正在独立拟合 ${docs.length} 个可见文件`);
   try {
+    const signature = optionsSignature();
     const response = await fetch("api/batch-fit", {
+      signal: AbortSignal.timeout(150000),
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...requestOptions(), files: docs.map((doc) => ({ client_id: doc.id, filename: doc.name, text: doc.text })) }),
@@ -306,7 +342,7 @@ $("#fitVisibleButton").addEventListener("click", async () => {
     if (!response.ok) throw new Error(body.error || "批量拟合失败。");
     for (const result of body.results) {
       const doc = state.docs.find((item) => item.id === result.client_id);
-      if (doc) { doc.result = result; doc.fitSignature = optionsSignature(); doc.error = ""; }
+      if (doc) { doc.result = result; doc.fitSignature = signature; doc.error = ""; }
     }
     for (const failure of body.errors) {
       const doc = state.docs.find((item) => item.id === failure.client_id);
@@ -315,7 +351,10 @@ $("#fitVisibleButton").addEventListener("click", async () => {
     const cacheHits = body.results.filter((item) => item.cache_hit).length;
     const note = body.errors.length ? `；${body.errors.length} 个失败` : "";
     setMessage(`完成 ${body.succeeded}/${body.requested} 个文件${note}${cacheHits ? `；${cacheHits} 个命中缓存` : ""}。`, body.errors.length ? "warning" : "success");
-  } catch (error) { setMessage(error.message); }
+  } catch (error) {
+    for (const doc of docs) doc.error = error.message;
+    setMessage(error.message);
+  }
   finally { setBusy(false); renderAll(); }
 });
 
@@ -328,21 +367,22 @@ $("#clearFitButton").addEventListener("click", () => {
 });
 
 function renderFileList() {
-  $("#fileCount").textContent = `${state.docs.length} / ${MAX_FILES} FILES`;
+  $("#fileCount").textContent = `${state.docs.length} / ${MAX_FILES}`;
   if (!state.docs.length) {
     $("#fileList").innerHTML = '<p class="list-empty">尚未添加数据文件</p>';
     return;
   }
   $("#fileList").innerHTML = state.docs.map((doc) => `
     <div class="file-row ${doc.id === state.activeId ? "active" : ""}" data-id="${doc.id}">
-      <label class="visibility" title="显示 / 隐藏"><input type="checkbox" ${doc.visible ? "checked" : ""}/><i style="--file-color:${doc.color}"></i></label>
-      <button class="file-select" type="button"><b>${escapeHtml(doc.name)}</b><small class="status-${statusFor(doc)}">${statusFor(doc)} · ${doc.raw.x.length.toLocaleString()} 点</small></button>
+      <label class="visibility" title="显示 / 隐藏"><input type="checkbox" aria-label="叠加 ${escapeHtml(doc.name)}" ${doc.visible ? "checked" : ""}/><i style="--file-color:${doc.color}"></i></label>
+      <button class="file-name" type="button"><b>${escapeHtml(doc.name)}</b><small class="status-${statusFor(doc)}">${statusFor(doc)} · ${doc.raw.x.length.toLocaleString()} 点</small></button>
       <button class="remove" data-remove type="button" title="移除文件">×</button>
     </div>`).join("");
 }
 
 function updateButtons() {
   const doc = activeDoc();
+  $("#showAll").disabled = $("#showCurrent").disabled = !doc;
   $("#fitActiveButton").disabled = state.busy || !doc;
   $("#fitVisibleButton").disabled = state.busy || !visibleDocs().length;
   $("#clearFitButton").disabled = state.busy || !doc?.result;
@@ -353,15 +393,16 @@ function renderResult() {
   const doc = activeDoc();
   $("#emptyState").hidden = Boolean(state.docs.length);
   $("#resultContent").hidden = !state.docs.length;
-  $("#activeFileLabel").textContent = doc ? doc.name.toUpperCase() : "NO ACTIVE FILE";
+  const stale = doc?.result && doc.fitSignature !== optionsSignature();
+  $("#activeFileLabel").dataset.stale = String(Boolean(stale));
+  $("#activeFileLabel").textContent = doc ? doc.name + (stale ? " · 参数已更改，请重新拟合" : "") : "";
   if (!doc) return;
-  const result = doc.result;
+  const result = currentFit(doc);
   $("#rSquared").textContent = result ? nice(result.r_squared, 6) : "—";
   $("#rmse").textContent = result ? nice(result.rmse, 6) : "—";
   $("#pointCount").textContent = (result?.point_count || doc.raw.x.length).toLocaleString();
-  $("#modelName").textContent = result?.model || "RAW PREVIEW";
-  $("#axisLabel").textContent = { linear: "粒径 / 坐标", log10: "log10(粒径)", ln: "ln(粒径)" }[$("#axisMode").value];
-  $("#tableHint").textContent = result ? `${doc.name} · ${result.peaks.length} PEAKS` : "拟合后显示";
+  $("#modelName").textContent = result?.model || "原始数据";
+  $("#tableHint").textContent = result ? `${doc.name} · ${result.peaks.length} 个峰` : "拟合后显示";
   $("#peakRows").innerHTML = result?.peaks.length
     ? result.peaks.map((peak) => `<tr><td><b>${peak.index}</b></td><td>${nice(peak.center)}</td><td>${nice(peak.height)}</td><td>${nice(peak.width)}</td><td>${nice(peak.area)}</td><td>${nice(peak.area_ratio, 2)}%</td><td>${nice(peak.extra)}</td><td>${escapeHtml(peak.meaning || "—")}</td></tr>`).join("")
     : '<tr><td colspan="8">尚无拟合参数；可先查看原始曲线，再运行拟合。</td></tr>';
@@ -377,18 +418,19 @@ function drawChart() {
   const svg = $("#chart");
   const docs = visibleDocs();
   const plotted = [];
+  $("#peakKey").replaceChildren();
   for (const doc of docs) {
     try {
-      const currentResult = doc.result && doc.result.axis_mode === $("#axisMode").value ? doc.result : null;
+      const currentResult = currentFit(doc);
       plotted.push({ doc, raw: currentResult?.raw || transformedPreview(doc), result: currentResult });
     } catch (error) { doc.error = error.message; }
   }
   if (!plotted.length) {
-    svg.innerHTML = '<text class="chart-empty" x="550" y="245" text-anchor="middle">没有可见曲线</text>';
+    svg.innerHTML = '<text class="chart-empty" x="50%" y="50%" text-anchor="middle">没有可见曲线</text>';
     $("#chartLegend").innerHTML = "";
     return;
   }
-  const W = 1100, H = 500, L = 72, R = 24, T = 25, B = 54;
+
   let xMin = Infinity, xMax = -Infinity, yMinRaw = Infinity, yMaxRaw = -Infinity;
   for (const item of plotted) {
     const curves = [item.raw, ...(item.result ? [item.result.fit, ...item.result.components] : [])];
@@ -399,28 +441,32 @@ function drawChart() {
   }
   const pad = Math.max((yMaxRaw - yMinRaw) * 0.08, 1e-9);
   const yMin = yMinRaw - pad, yMax = yMaxRaw + pad;
-  const sx = (x) => L + (x - xMin) / (xMax - xMin || 1) * (W - L - R);
-  const sy = (y) => T + (yMax - y) / (yMax - yMin || 1) * (H - T - B);
+  const g = chartFrame(svg, { xMin, xMax, yMin, yMax });
+  const { sx, sy, T, W, R } = g;
   const path = (curve) => curve.x.map((x, index) => `${index ? "L" : "M"}${sx(x).toFixed(2)},${sy(curve.y[index]).toFixed(2)}`).join(" ");
-  let html = "";
-  for (let index = 0; index <= 5; index += 1) {
-    const px = L + index / 5 * (W - L - R), xv = xMin + index / 5 * (xMax - xMin);
-    const py = T + index / 5 * (H - T - B), yv = yMax - index / 5 * (yMax - yMin);
-    html += `<line class="chart-grid" x1="${px}" y1="${T}" x2="${px}" y2="${H-B}"/><text class="chart-axis" x="${px}" y="${H-23}" text-anchor="middle">${nice(xv, 2)}</text>`;
-    html += `<line class="chart-grid" x1="${L}" y1="${py}" x2="${W-R}" y2="${py}"/><text class="chart-axis" x="${L-9}" y="${py+4}" text-anchor="end">${nice(yv, 2)}</text>`;
-  }
+  const axis = { linear: "粒径坐标", log10: "log10(粒径)", ln: "ln(粒径)" }[$("#axisMode").value];
+  let html = chartAxes(g, axis);
   for (const { doc, raw, result } of plotted) {
     html += `<path class="chart-raw" style="stroke:${doc.color}" d="${path(raw)}"/>`;
     if (!result) continue;
     result.components.forEach((curve) => { html += `<path class="chart-part" style="stroke:${doc.color}" d="${path({x:curve.x, y:curve.y.map(y => y + result.baseline)})}"/>`; });
     html += `<path class="chart-fit" style="stroke:${doc.color}" d="${path(result.fit)}"/>`;
-    if ($("#showLabels").checked) {
-      result.peaks.forEach((peak, index) => {
-        if (!peak.meaning || !Number.isFinite(peak.center) || !Number.isFinite(peak.height)) return;
+    if ($("#showLabels").checked && doc.id === state.activeId) {
+      const labels = [];
+      for (const peak of result.peaks) {
+        if (!Number.isFinite(peak.center) || !Number.isFinite(peak.height)) continue;
         const x = sx(peak.center), y = sy(peak.height + result.baseline);
-        const offset = 18 + index % 3 * 14;
-        html += `<line class="peak-link" style="stroke:${doc.color}" x1="${x}" y1="${y}" x2="${x+5}" y2="${Math.max(T+12, y-offset)}"/><text class="peak-label" style="fill:${doc.color}" x="${x+8}" y="${Math.max(T+10, y-offset)}">${escapeHtml(peak.meaning)}</text>`;
-      });
+        const tx = Math.min(x + 6, W - R - 32);
+        let ty = Math.max(T + 14, y - 20);
+        while (labels.some(label => Math.abs(label.x - tx) < 40 && Math.abs(label.y - ty) < 20)) ty += 22;
+        labels.push({x: tx, y: ty});
+        html += `<line class="peak-link" stroke="${doc.color}" x1="${x}" y1="${y}" x2="${tx}" y2="${ty}"/><text class="peak-label" fill="${doc.color}" x="${tx}" y="${ty}">P${peak.index}</text>`;
+        if (peak.meaning) {
+          const item = document.createElement("span");
+          item.textContent = `P${peak.index}  ${peak.meaning}`;
+          $("#peakKey").append(item);
+        }
+      }
     }
   }
   svg.innerHTML = html;
@@ -428,6 +474,7 @@ function drawChart() {
 }
 
 function csvCell(value) {
+  if (typeof value === "string" && /^\s*[=+@-]/.test(value)) value = "'" + value;
   return `"${String(value ?? "").replaceAll('"', '""')}"`;
 }
 
@@ -436,18 +483,20 @@ $("#exportButton").addEventListener("click", () => {
   const rows = [["axis_mode", $("#axisMode").value], ["file_count", state.docs.length], [], ["RAW_DATA"], ["file", "visible", "x_raw", "y_raw"]];
   for (const doc of state.docs) doc.raw.x.forEach((x, index) => rows.push([doc.name, doc.visible, x, doc.raw.y[index]]));
   rows.push([], ["FIT_SUMMARY"], ["file", "model", "r_squared", "rmse"]);
-  for (const doc of state.docs) if (doc.result) rows.push([doc.name, doc.result.model, doc.result.r_squared, doc.result.rmse]);
+  for (const doc of state.docs) if (currentFit(doc)) rows.push([doc.name, doc.result.model, doc.result.r_squared, doc.result.rmse]);
   rows.push([], ["PEAK_PARAMS"], ["file", "peak", "center", "height", "width", "area", "area_ratio", "extra", "meaning"]);
-  for (const doc of state.docs) for (const peak of doc.result?.peaks || []) rows.push([doc.name, peak.index, peak.center, peak.height, peak.width, peak.area, peak.area_ratio, peak.extra, peak.meaning]);
+  for (const doc of state.docs) for (const peak of currentFit(doc)?.peaks || []) rows.push([doc.name, peak.index, peak.center, peak.height, peak.width, peak.area, peak.area_ratio, peak.extra, peak.meaning]);
   rows.push([], ["FIT_CURVES"], ["file", "x_fit", "y_fit", "component_index", "component_y"]);
   for (const doc of state.docs) {
-    const result = doc.result;
+    const result = currentFit(doc);
     if (!result) continue;
     result.fit.x.forEach((x, index) => {
       rows.push([doc.name, x, result.fit.y[index], "total", ""]);
       result.components.forEach((component, componentIndex) => rows.push([doc.name, x, "", componentIndex + 1, component.y[index]]));
     });
   }
+  rows.push([], ["FIT_STATUS"], ["file", "status", "error"]);
+  for (const doc of state.docs) rows.push([doc.name, statusFor(doc), doc.error]);
   const csv = rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
   const link = document.createElement("a");
   link.href = URL.createObjectURL(new Blob(["\ufeff", csv], { type: "text/csv;charset=utf-8" }));
@@ -464,3 +513,4 @@ function renderAll() {
 }
 
 renderAll();
+watchChart($("#chart"), scheduleDraw);

@@ -3,87 +3,99 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#f4f7f5" />
+    <meta name="theme-color" content="#f2f5fa" />
     <meta name="color-scheme" content="light dark" />
     <meta name="description" content="GrainPeak 多文件粒度分布拟合、对比和导出工作台" />
     <title>GrainPeak · 粒度分峰工作台</title>
     <script src="theme.js?v=20261125"></script>
-    <link rel="stylesheet" href="styles.css?v=20261125" />
-    <link rel="stylesheet" href="paste.css?v=20261125" />
-    <link rel="stylesheet" href="theme.css?v=20261125" />
+    <link rel="stylesheet" href="theme.css?v=20261227" />
+    <link rel="stylesheet" href="styles.css?v=20261227" />
+    <link rel="stylesheet" href="paste.css?v=20261227" />
     <script defer src="usage-client.js?v=20261125-usage1"></script>
 </head>
   <body>
     <header class="topbar">
-      <a class="brand" href="https://zuestian.github.io/Cnanotools/">返回 CNT LAB</a>
-      <span class="topbar-title">GRAIN DISTRIBUTION / MULTI-FILE DECONVOLUTION</span>
-      <div class="topbar-actions">
-        <span class="service-state"><i></i> ONLINE</span>
-        <button class="theme-toggle" type="button" data-theme-toggle><span data-theme-icon aria-hidden="true">☾</span><span data-theme-label>深色</span></button>
-        <a class="source-link" href="https://github.com/ZuesTian/GrainPeak" target="_blank" rel="noreferrer">SOURCE ↗</a>
+      <div class="brand">
+        <span class="brand-mark"><svg class="icon" viewBox="0 0 32 32" aria-hidden="true"><path d="M2 21h28M2 18c8 0 6-8 10-8s3 8 8 8m-6-1C18 17 20 3 23 3s3 15 7 15"/></svg></span>
+        <h1>GrainPeak<small>粒度分峰工作台</small></h1>
+        <span class="compute"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18a5 5 0 0 1 0-10 6.5 6.5 0 0 1 12 1 4.5 4.5 0 1 1 0 9z"/></svg>云端拟合</span>
       </div>
+      <nav aria-label="页面导航">
+        <a href="https://zuestian.github.io/Cnanotools/" aria-label="返回 CNT LAB"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg><span>返回 CNT LAB</span></a>
+        <a href="https://github.com/ZuesTian/GrainPeak" target="_blank" rel="noreferrer" aria-label="查看源码"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 6-6 6 6 6m10-12 6 6-6 6M14 3l-4 18"/></svg><span>源码</span></a>
+        <button class="theme-toggle" type="button" data-theme-toggle><svg class="icon moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 14.3A9 9 0 0 1 9.7 3.2a9 9 0 1 0 11.1 11.1Z"/></svg><svg class="icon sun" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 1 1 0 8 4 4 0 1 1 0-8ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><span data-theme-label>深色</span></button>
+      </nav>
     </header>
-
     <main>
-      <section class="intro">
-        <div><p class="eyebrow">SCIENTIFIC FITTING WORKBENCH / 05</p><h1>多份分布，<em>同图拆峰。</em></h1></div>
-        <p>与桌面版一致地管理 2–6 份粒度数据，独立拟合可见文件，并在同一坐标系比较原始曲线、总拟合、分峰及物理意义。</p>
-      </section>
-
       <section class="workspace">
-        <aside class="controls panel">
-          <div class="panel-title"><span>01</span><div><h2>数据队列</h2><small id="fileCount">0 / 6 FILES</small></div></div>
-          <label class="dropzone" id="dropzone">
-            <input id="fileInput" type="file" multiple accept=".txt,.csv,.dat,text/plain,text/csv" />
-            <i aria-hidden="true">＋</i><b>添加粒度数据</b><small>TXT / CSV / DAT · 两列数值 · 单文件 2 MB</small>
-          </label>
-          <button class="quiet-button" id="sampleButton" type="button">载入两份桌面版示例</button>
-          <details class="paste-input" id="pastePanel">
-            <summary><span>粘贴表格数据</span><small>Excel / Origin · Ctrl+V</small></summary>
-            <div class="paste-input-body">
-              <input id="pasteName" type="text" maxlength="80" placeholder="样品名称（可选）" aria-label="粘贴数据名称" />
-              <textarea id="pasteText" rows="7" spellcheck="false" aria-label="粘贴粒度数据" placeholder="粘贴两列数值数据，例如：&#10;粒径&#9;频率&#10;10&#9;0.12&#10;20&#9;0.35"></textarea>
-              <p id="pasteStatus" class="paste-status" aria-live="polite">支持制表符、逗号、分号和空格分隔。</p>
-              <div class="paste-actions"><button id="readClipboardButton" type="button">读取剪贴板</button><button id="addPastedButton" class="accent" type="button" disabled>加入队列</button></div>
+        <aside class="controls panel" id="settings">
+          <fieldset class="control-fields" aria-label="数据和参数">
+            <div class="section-title"><span>01</span><h2>粒度数据</h2><small id="fileCount">0 / 6</small></div>
+            <label class="upload" id="dropzone">
+              <input id="fileInput" type="file" multiple accept=".txt,.csv,.dat,text/plain,text/csv" />
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/></svg><b>选择文件或拖放至此</b><small>TXT / CSV / DAT · 单文件 ≤ 2 MB</small>
+            </label>
+            <button class="sample" type="button" id="sampleButton"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8m-6 0v6L4 19a1 1 0 0 0 1 2h14a1 1 0 0 0 1-2L14 9V3m-6 11h8"/></svg>载入两份示例</button>
+            <details class="paste-input" id="pastePanel">
+              <summary><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M8 3h8v4H8zM9 12h6m-6 4h4"/></svg><span>粘贴表格数据</span><small>Excel / Origin</small></summary>
+              <div class="paste-input-body">
+                <input id="pasteName" type="text" maxlength="80" placeholder="样品名称（可选）" aria-label="粘贴数据名称" />
+                <textarea id="pasteText" rows="7" spellcheck="false" aria-label="粘贴粒度数据" placeholder="粘贴两列数值数据，例如：&#10;粒径&#9;频率&#10;10&#9;0.12&#10;20&#9;0.35"></textarea>
+                <p id="pasteStatus" class="paste-status" aria-live="polite">支持制表符、逗号、分号和空格分隔。</p>
+                <div class="paste-actions"><button id="readClipboardButton" type="button">读取剪贴板</button><button id="addPastedButton" class="accent" type="button" disabled>加入队列</button></div>
+              </div>
+            </details>
+
+            <div class="file-tools"><button type="button" id="showAll" disabled>全部叠加</button><button type="button" id="showCurrent" disabled>仅看当前</button></div>
+            <div class="file-list" id="fileList" aria-label="数据文件列表"><p class="list-empty">尚未添加数据文件</p></div>
+
+            <div class="section-title settings-title"><span>02</span><h2>拟合设置</h2></div>
+            <div class="field-grid">
+              <label>横坐标模式<select id="axisMode"><option value="linear">正常坐标</option><option value="log10">Log10</option><option value="ln">Ln</option></select></label>
+              <label>峰数量<input id="peakCount" type="number" min="1" max="12" value="4" /></label>
             </div>
-          </details>
+            <label>拟合模型<select id="model"><option value="pseudo_voigt">伪沃伊特函数</option><option value="skew_normal">偏斜高斯混合</option><option value="gaussian">标准高斯混合</option></select></label>
+            <div class="check-row"><label><input id="fixedFour" type="checkbox" /> CNT 四峰初值（按 log10 粒径换算）</label><label><input id="showLabels" type="checkbox" checked /> 标注当前文件峰号和物理意义</label></div>
 
-          <div class="file-list" id="fileList" aria-label="数据文件列表"><p class="list-empty">尚未添加数据文件</p></div>
-
-          <div class="section-label"><span>拟合设置</span><i></i></div>
-          <div class="field-grid">
-            <label>横坐标模式<select id="axisMode"><option value="linear">正常坐标</option><option value="log10">Log10</option><option value="ln">Ln</option></select></label>
-            <label>峰数量<input id="peakCount" type="number" min="1" max="12" value="4" /></label>
-          </div>
-          <label>拟合模型<select id="model"><option value="pseudo_voigt">伪沃伊特函数</option><option value="skew_normal">偏斜高斯混合</option><option value="gaussian">标准高斯混合</option></select></label>
-          <div class="check-row"><label><input id="fixedFour" type="checkbox" /> CNT 四峰初值（按 log10 粒径换算）</label><label><input id="showLabels" type="checkbox" checked /> 峰意义标注</label></div>
-
-          <div class="action-grid">
-            <button class="primary-button" id="fitActiveButton" type="button" disabled><span>拟合选中</span><b>→</b></button>
-            <button class="secondary-button" id="fitVisibleButton" type="button" disabled>拟合全部可见</button>
-            <button class="secondary-button" id="clearFitButton" type="button" disabled>清除选中拟合</button>
-          </div>
-          <div class="progress-line" id="progressLine" hidden><span id="progressText">准备计算</span><progress id="batchProgress"></progress></div>
-          <p class="privacy">每个文件独立拟合；服务端限制批量总点数并缓存重复结果，数据不写入数据库。</p>
+            <div class="action-grid">
+              <button class="primary" id="fitActiveButton" type="button" disabled><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v16l13-8Z"/></svg><span>拟合选中</span></button>
+              <button class="secondary" id="fitVisibleButton" type="button" disabled>拟合全部可见</button>
+              <button class="secondary" id="clearFitButton" type="button" disabled>清除选中拟合</button>
+            </div>
+          </fieldset>
+          <div class="progress-line" id="progressLine" role="status" hidden><span id="progressText">准备计算</span><progress id="batchProgress"></progress></div>
+          <p class="privacy">各文件独立拟合。服务端会缓存重复结果，数据不写入数据库。</p>
           <div class="message" id="message" hidden role="status"></div>
+          <a class="jump" href="#results">查看曲线 ↓</a>
         </aside>
 
-        <section class="results panel">
+        <section id="results" class="results panel" aria-label="曲线对比与峰参数">
           <div class="result-head">
-            <div class="panel-title"><span>02</span><div><h2>对比与参数</h2><small id="activeFileLabel">NO ACTIVE FILE</small></div></div>
-            <button id="exportButton" type="button" disabled>导出完整对比 CSV</button>
+            <div class="section-title"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18M6 15l4-5 4 3 6-8"/></svg><h2>曲线对比与峰参数</h2></div>
+            <div class="actions"><button id="exportButton" type="button" disabled><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/></svg>导出对比 CSV</button></div>
           </div>
-
-          <div class="empty-state" id="emptyState"><i></i><h3>等待粒度数据</h3><p>添加文件后即可预览；拟合选中文件或全部可见文件后显示分峰参数。</p></div>
+          <p class="active-file" id="activeFileLabel"></p>
+          <div class="empty" id="emptyState">
+            <div class="empty-art" aria-hidden="true"></div>
+            <h3>导入粒度分布</h3>
+            <p>按粒径、频率两列导入，拟合各分峰并比较面积占比。</p>
+            <div class="empty-actions">
+              <button type="button" class="primary" id="openData"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/></svg>选择文件</button>
+              <button type="button" id="openPaste"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M8 3h8v4H8zM9 12h6m-6 4h4"/></svg>粘贴数据</button>
+            </div>
+          </div>
           <div class="result-content" id="resultContent" hidden>
-            <div class="metrics"><article><small>R² / SELECTED</small><strong id="rSquared">—</strong></article><article><small>RMSE</small><strong id="rmse">—</strong></article><article><small>DATA POINTS</small><strong id="pointCount">—</strong></article><article><small>MODEL</small><strong id="modelName">RAW PREVIEW</strong></article></div>
-            <div class="chart-wrap"><svg id="chart" viewBox="0 0 1100 500" role="img" aria-label="多文件粒度拟合对比曲线"></svg><div class="chart-footer"><span id="axisLabel">粒径 / 坐标</span><div class="legend" id="chartLegend"></div></div></div>
+            <div class="metrics"><article><small>拟合优度 R²</small><strong id="rSquared">—</strong></article><article><small>RMSE</small><strong id="rmse">—</strong></article><article><small>数据点数</small><strong id="pointCount">—</strong></article><article><small>拟合模型</small><strong id="modelName">原始数据</strong></article></div>
+            <div class="chart-wrap"><div class="plot"><svg id="chart" viewBox="0 0 1100 500" role="img" aria-label="多文件粒度拟合对比曲线"></svg></div><div class="chart-footer"><div class="legend" id="chartLegend"></div></div></div>
+            <div id="peakKey" class="peak-key"></div>
             <div class="table-head"><div><h3>选中文件峰参数</h3><span id="tableHint">拟合后显示</span></div><span>面积占比总和应接近 100%</span></div>
             <div class="table-wrap"><table><thead><tr><th>峰</th><th>中心</th><th>峰高</th><th>宽度</th><th>面积</th><th>面积占比</th><th>模型参数</th><th>物理意义</th></tr></thead><tbody id="peakRows"><tr><td colspan="8">尚无拟合参数</td></tr></tbody></table></div>
           </div>
+          <a class="jump" href="#settings">返回设置 ↑</a>
         </section>
       </section>
     </main>
-    <script src="app.js?v=20261125" defer></script>
+    <script src="spectrum-chart.js?v=20261227" defer></script>
+    <script src="app.js?v=20261227-ui1" defer></script>
   </body>
 </html>
